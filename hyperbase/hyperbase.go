@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -45,6 +46,8 @@ var (
 	ErrDuplicate = errors.New("duplicate value violates unique constraint")
 )
 
+var client = &http.Client{Timeout: 30 * time.Second}
+
 func New(baseURL string) *Hyperbase {
 	return &Hyperbase{baseURL: baseURL}
 }
@@ -76,7 +79,6 @@ func (h *Hyperbase) Authenticate(
 
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -84,7 +86,7 @@ func (h *Hyperbase) Authenticate(
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return errors.New("not OK")
+		return fmt.Errorf("authentication failed: %s", resp.Status)
 	}
 
 	body, err := io.ReadAll(resp.Body)
@@ -125,7 +127,6 @@ func (hc *HyperbaseCollection) InsertOne(data map[string]any) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+hc.hp.h.authToken)
 
-	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
