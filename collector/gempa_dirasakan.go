@@ -12,7 +12,7 @@ import (
 func GempaDirasakan() (*model.DataModel, error) {
 	gempaDirasakanURL := "https://data.bmkg.go.id/DataMKG/TEWS/gempadirasakan.json"
 
-	resp, err := http.Get(gempaDirasakanURL)
+	resp, err := client.Get(gempaDirasakanURL)
 	if err != nil {
 		return nil, errors.Join(errors.New(gempaDirasakanURL), err)
 	}

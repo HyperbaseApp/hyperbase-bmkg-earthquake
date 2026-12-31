@@ -12,7 +12,7 @@ import (
 func AutoGempa() (*model.AutoGempaModel, error) {
 	autoGempaURL := "https://data.bmkg.go.id/DataMKG/TEWS/autogempa.json"
 
-	resp, err := http.Get(autoGempaURL)
+	resp, err := client.Get(autoGempaURL)
 	if err != nil {
 		return nil, errors.Join(errors.New(autoGempaURL), err)
 	}

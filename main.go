@@ -5,7 +5,6 @@ import (
 	hyperbaseclient "bmkgearthquakecollector/hyperbase"
 	"bmkgearthquakecollector/model"
 	"context"
-	"errors"
 	"log"
 	"os"
 	"time"
@@ -36,19 +35,26 @@ func main() {
 	}
 
 	hyperbase := hyperbaseclient.New(hyperbaseBaseURL)
-	hyperbase.Authenticate(
-		hyperbaseAuthTokenID,
-		hyperbaseAuthToken,
-		hyperbaseAuthCollectionID,
-		hyperbaseAuthCredential,
-	)
 	hyperbaseProject := hyperbase.SetProject(hyperbaseProjectID)
 	hyperbaseCollection := hyperbaseProject.SetCollection(hyperbaseCollectionID)
 
-	scheduler(schedulerInterval, hyperbaseCollection)
+	s := &syncer{
+		login: func() error {
+			return hyperbase.Authenticate(
+				hyperbaseAuthTokenID,
+				hyperbaseAuthToken,
+				hyperbaseAuthCollectionID,
+				hyperbaseAuthCredential,
+			)
+		},
+		insert: hyperbaseCollection.InsertOne,
+		stored: map[time.Time]struct{}{},
+	}
+
+	scheduler(schedulerInterval, s)
 }
 
-func scheduler(d time.Duration, hyperbaseCollection *hyperbaseclient.HyperbaseCollection) {
+func scheduler(d time.Duration, s *syncer) {
 	ticker := time.NewTicker(d)
 	defer ticker.Stop()
 
@@ -56,48 +62,39 @@ func scheduler(d time.Duration, hyperbaseCollection *hyperbaseclient.HyperbaseCo
 		log.Println("Scheduled to run at", time.Now().Add(d))
 		<-ticker.C // Waiting for the next schedule to run
 
-		autoGempaTask := goasync.Spawn(func(ctx context.Context) (*model.AutoGempaModel, error) {
-			return collector.AutoGempa()
-		})
-		gempaTerkiniTask := goasync.Spawn(func(ctx context.Context) (*model.DataModel, error) {
-			return collector.GempaTerkini()
-		})
-		gempaDirasakanTask := goasync.Spawn(func(ctx context.Context) (*model.DataModel, error) {
-			return collector.GempaDirasakan()
-		})
-
-		autoGempaData, err := autoGempaTask.Await(context.Background())
-		if err != nil {
-			panic(err)
-		}
-
-		data, err := goasync.TryJoin(context.Background(), gempaTerkiniTask, gempaDirasakanTask)
-		if err != nil {
-			panic(err)
-		}
-
-		if err := hyperbaseCollection.InsertOne(autoGempaData.ToMap()); err != nil {
-			if !errors.Is(err, hyperbaseclient.ErrDuplicate) {
-				panic(err)
-			} else {
-				log.Println("Duplicate autogempa data", "datetime:", autoGempaData.Infogempa.Gempa.DateTime, "coordinates:", autoGempaData.Infogempa.Gempa.Coordinates)
-			}
-		} else {
-			log.Println("Successfully save autogempa data", "datetime:", autoGempaData.Infogempa.Gempa.DateTime, "coordinates:", autoGempaData.Infogempa.Gempa.Coordinates)
-		}
-
-		for _, resData := range data {
-			for _, d := range resData.ToSliceOfMap() {
-				if err := hyperbaseCollection.InsertOne(d); err != nil {
-					if !errors.Is(err, hyperbaseclient.ErrDuplicate) {
-						panic(err)
-					} else {
-						log.Println("Duplicate gempa data", "datetime:", d["datetime"], "coordinates:", d["coordinates"])
-					}
-				} else {
-					log.Println("Successfully save gempa data", "datetime:", d["datetime"], "coordinates:", d["coordinates"])
-				}
-			}
-		}
+		s.save(fetch())
 	}
+}
+
+// fetch returns the earthquakes of every BMKG source that could be read.
+func fetch() []map[string]any {
+	autoGempaTask := goasync.Spawn(func(ctx context.Context) (*model.AutoGempaModel, error) {
+		return collector.AutoGempa()
+	})
+	gempaTerkiniTask := goasync.Spawn(func(ctx context.Context) (*model.DataModel, error) {
+		return collector.GempaTerkini()
+	})
+	gempaDirasakanTask := goasync.Spawn(func(ctx context.Context) (*model.DataModel, error) {
+		return collector.GempaDirasakan()
+	})
+
+	var records []map[string]any
+
+	if data, err := autoGempaTask.Await(context.Background()); err != nil {
+		log.Println("Failed to fetch autogempa data:", err)
+	} else {
+		records = append(records, data.ToMap())
+	}
+	if data, err := gempaTerkiniTask.Await(context.Background()); err != nil {
+		log.Println("Failed to fetch gempaterkini data:", err)
+	} else {
+		records = append(records, data.ToSliceOfMap()...)
+	}
+	if data, err := gempaDirasakanTask.Await(context.Background()); err != nil {
+		log.Println("Failed to fetch gempadirasakan data:", err)
+	} else {
+		records = append(records, data.ToSliceOfMap()...)
+	}
+
+	return records
 }
